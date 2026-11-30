@@ -1,0 +1,386 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Back-Row Check</title>
+<!--
+  Back-Row Check: a readability check for a classroom whiteboard.
+  One button ("Check size"), one question the first time ("How big is this room?"), one fix ("Make bigger").
+  Rule: writing is too small when its capital letters are shorter than 1/200 of the distance to the back row
+  (the AVIXA DISCAS ratio for basic viewing). The board knows its own screen size; this demo assumes 86".
+-->
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Kalam:wght@400&family=Roboto+Flex:opsz,wght@8..144,400..650&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --canvas:#e7e9e5;
+    --ink:#1d2129; --muted:#5f6672; --faint:#8a909b;
+    --line:rgba(29,33,41,.08);
+    --blue:#2a4bb0; --blue-press:#233f95;
+    --red:#c8331f;
+    --surface:rgba(255,255,255,.86);
+    --ui:"Roboto Flex",Roboto,system-ui,sans-serif;
+    --ease-out:cubic-bezier(0.23,1,0.32,1);
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:#0e1015;overflow:hidden;font-family:var(--ui);color:var(--ink);-webkit-font-smoothing:antialiased}
+  button{font:inherit;color:inherit;-webkit-tap-highlight-color:transparent}
+  #stage{position:absolute;left:0;top:0;width:1920px;height:1080px;transform-origin:0 0;background:var(--canvas);overflow:hidden;
+    user-select:none;-webkit-user-select:none;touch-action:none}
+  #board{position:absolute;left:0;top:0;touch-action:none}
+
+  /* Toolbar: same layout as OneScreen Write (full width, icon over label) so it feels familiar */
+  #toolbar{position:absolute;left:0;right:0;bottom:0;height:100px;background:#f6f7f5;box-shadow:0 -1px 0 var(--line);
+    display:flex;align-items:center;justify-content:space-between;padding:0 16px;z-index:10}
+  .grp{display:flex;gap:4px;align-items:center}
+  .tb{width:96px;height:80px;border:0;border-radius:14px;background:transparent;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;
+    font-size:15px;font-weight:450;letter-spacing:.01em;color:#40464f;cursor:pointer;
+    transition:transform 140ms var(--ease-out),background-color 140ms ease,color 140ms ease}
+  .tb svg{width:30px;height:30px;stroke:currentColor;fill:none;stroke-width:1.75;stroke-linecap:round;stroke-linejoin:round}
+  .tb:active{transform:scale(.97);background:rgba(29,33,41,.06)}
+  .tb[data-on]{background:var(--blue);color:#fff}
+  .tb[disabled]{opacity:.32;pointer-events:none}
+  .tb.wide{width:128px}
+  .sep{width:1px;height:44px;background:var(--line);margin:0 10px}
+
+  /* Pen panel */
+  .pop{position:absolute;bottom:112px;background:#fff;border-radius:18px;padding:22px 24px;z-index:12;
+    box-shadow:0 0 0 1px var(--line),0 12px 32px rgba(29,33,41,.12);
+    opacity:0;transform:translateY(6px) scale(.98);transform-origin:bottom left;pointer-events:none;
+    transition:opacity 160ms var(--ease-out),transform 160ms var(--ease-out)}
+  .pop[data-open]{opacity:1;transform:none;pointer-events:auto;transition-duration:220ms}
+  .pop .row{display:flex;gap:14px;align-items:center}
+  .pop .row+.row{margin-top:16px}
+  .pop .lbl{font-size:16px;color:var(--muted);width:92px}
+  .sw{width:52px;height:52px;border-radius:50%;border:0;cursor:pointer;box-shadow:inset 0 0 0 1px rgba(0,0,0,.1);transition:transform 140ms var(--ease-out)}
+  .sw:active{transform:scale(.94)}
+  .sw[data-on]{box-shadow:0 0 0 3px #fff,0 0 0 5px var(--ink)}
+  input[type=range]{width:280px;height:52px;accent-color:var(--ink)}
+
+  .btn{height:68px;padding:0 30px;border-radius:16px;border:0;font-size:22px;font-weight:550;letter-spacing:-.005em;cursor:pointer;white-space:nowrap;
+    background:transparent;color:var(--ink);transition:transform 140ms var(--ease-out),background-color 140ms ease}
+  .btn:active{transform:scale(.97);background:rgba(29,33,41,.06)}
+  .btn.solid{background:var(--blue);color:#fff}
+  .btn.solid:active{background:var(--blue-press)}
+
+  /* The answer panel rises out of the Check size button it belongs to */
+  #sheet{position:absolute;right:16px;bottom:112px;z-index:15;display:flex;align-items:center;gap:28px;padding:18px 18px 18px 28px;border-radius:22px;
+    background:var(--surface);-webkit-backdrop-filter:blur(24px) saturate(160%);backdrop-filter:blur(24px) saturate(160%);
+    box-shadow:0 0 0 1px var(--line),0 16px 40px rgba(29,33,41,.14);
+    opacity:0;transform:translateY(8px) scale(.98);transform-origin:bottom right;pointer-events:none;
+    transition:opacity 150ms var(--ease-out),transform 150ms var(--ease-out)}
+  #sheet[data-show]{opacity:1;transform:none;pointer-events:auto;transition-duration:240ms}
+  #sheet .txt{display:flex;flex-direction:column;gap:6px}
+  #sheet .msg{font-size:27px;font-weight:550;letter-spacing:-.012em;line-height:1.2;white-space:nowrap;display:flex;align-items:center;gap:14px}
+  #sheet .msg svg{width:34px;height:14px;flex:none}
+  #sheet .room-btn{align-self:flex-start;border:0;background:none;padding:6px 0;font-size:17px;color:var(--muted);cursor:pointer;letter-spacing:.005em}
+  #sheet .room-btn b{font-weight:550;color:var(--ink)}
+  #sheet .acts{display:flex;gap:6px}
+
+  /* First-time room question */
+  #roomQ{position:absolute;inset:0;z-index:30;display:none;align-items:center;justify-content:center;background:rgba(14,16,21,.38)}
+  #roomQ[data-open]{display:flex}
+  #roomQ .card{background:#fff;border-radius:28px;padding:48px 52px 44px;box-shadow:0 24px 60px rgba(14,16,21,.24);
+    transition:opacity 220ms var(--ease-out),transform 220ms var(--ease-out)}
+  @starting-style{#roomQ[data-open] .card{opacity:0;transform:scale(.97)}}
+  #roomQ h2{margin:0;font-size:42px;font-weight:600;letter-spacing:-.022em;line-height:1.1}
+  #roomQ p{margin:12px 0 36px;font-size:21px;color:var(--muted);letter-spacing:0}
+  .rooms{display:flex;gap:16px}
+  .room{width:300px;padding:30px 24px 26px;border-radius:20px;border:0;background:#f4f5f2;cursor:pointer;text-align:left;
+    display:flex;flex-direction:column;gap:6px;transition:transform 140ms var(--ease-out),background-color 140ms ease}
+  .room:active{transform:scale(.97)}
+  .room[data-on]{background:#e8edfb;box-shadow:inset 0 0 0 2px var(--blue)}
+  .room svg{width:120px;height:80px;margin-bottom:18px;stroke:var(--ink);fill:none;stroke-width:2;stroke-linecap:round}
+  .room b{font-size:27px;font-weight:600;letter-spacing:-.012em}
+  .room span{font-size:18px;color:var(--muted)}
+
+  @media (prefers-reduced-motion: reduce){
+    .pop,#sheet,#roomQ .card{transition:opacity 150ms ease!important;transform:none!important}
+  }
+  @media (prefers-reduced-transparency: reduce){
+    #sheet{background:#fff;-webkit-backdrop-filter:none;backdrop-filter:none}
+  }
+</style>
+</head>
+<body>
+<div id="stage">
+  <canvas id="board" width="1920" height="980"></canvas>
+
+  <div id="sheet" role="status" aria-live="polite">
+    <div class="txt"><div class="msg" id="sMsg"></div><button class="room-btn" id="sRoom"></button></div>
+    <div class="acts" id="sActs"></div>
+  </div>
+
+  <div class="pop" id="penPop" style="left:118px;width:500px">
+    <div class="row"><span class="lbl">Thickness</span><input type="range" id="thick" min="2" max="18" value="5"></div>
+    <div class="row" id="swatches"></div>
+  </div>
+
+  <div id="toolbar">
+    <div class="grp">
+      <button class="tb" data-tool="pan"><svg viewBox="0 0 24 24"><path d="M12 3v18M3 12h18M12 3 9.5 5.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5"/></svg>Move</button>
+      <button class="tb" data-tool="pen" data-on><svg viewBox="0 0 24 24"><path d="M4.5 19.5 5.5 15 16 4.5l3.5 3.5L9 18.5z"/><path d="m14 6.5 3.5 3.5"/></svg>Pen</button>
+      <button class="tb" data-tool="erase"><svg viewBox="0 0 24 24"><path d="M9 19.5h11M5 15l8.5-9.5 6 6L12 19.5H9.5z"/></svg>Eraser</button>
+      <span class="sep"></span>
+      <button class="tb" id="undo"><svg viewBox="0 0 24 24"><path d="M9 6.5 4.5 11 9 15.5"/><path d="M4.5 11H15a4.5 4.5 0 0 1 0 9h-2.5"/></svg>Undo</button>
+      <button class="tb" id="redo"><svg viewBox="0 0 24 24"><path d="m15 6.5 4.5 4.5-4.5 4.5"/><path d="M19.5 11H9a4.5 4.5 0 0 0 0 9h2.5"/></svg>Redo</button>
+      <button class="tb" id="clear"><svg viewBox="0 0 24 24"><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 12.5h9l1-12.5"/></svg>Clear</button>
+    </div>
+    <div class="grp">
+      <button class="tb wide" id="check"><svg viewBox="0 0 24 24"><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.75"/></svg>Check size</button>
+    </div>
+  </div>
+
+  <div id="roomQ"><div class="card">
+    <h2>How big is this room?</h2>
+    <p>So the board knows how far away the back row is. You only answer this once.</p>
+    <div class="rooms">
+      <button class="room" data-m="5"><svg viewBox="0 0 120 80"><path d="M38 8h44"/><rect x="40" y="30" width="16" height="10" rx="2"/><rect x="64" y="30" width="16" height="10" rx="2"/><rect x="40" y="52" width="16" height="10" rx="2"/><rect x="64" y="52" width="16" height="10" rx="2"/></svg><b>Small room</b><span>A few rows of desks</span></button>
+      <button class="room" data-m="8"><svg viewBox="0 0 120 80"><path d="M30 6h60"/><g><rect x="14" y="20" width="16" height="9" rx="2"/><rect x="38" y="20" width="16" height="9" rx="2"/><rect x="66" y="20" width="16" height="9" rx="2"/><rect x="90" y="20" width="16" height="9" rx="2"/><rect x="14" y="38" width="16" height="9" rx="2"/><rect x="38" y="38" width="16" height="9" rx="2"/><rect x="66" y="38" width="16" height="9" rx="2"/><rect x="90" y="38" width="16" height="9" rx="2"/><rect x="14" y="56" width="16" height="9" rx="2"/><rect x="38" y="56" width="16" height="9" rx="2"/><rect x="66" y="56" width="16" height="9" rx="2"/><rect x="90" y="56" width="16" height="9" rx="2"/></g></svg><b>Classroom</b><span>A normal class</span></button>
+      <button class="room" data-m="12"><svg viewBox="0 0 120 80"><path d="M46 4h28"/><path d="M28 18q32-8 64 0M20 30q40-10 80 0M13 42q47-12 94 0M7 54q53-13 106 0M3 66q57-14 114 0"/></svg><b>Hall</b><span>A big lecture room</span></button>
+    </div>
+  </div></div>
+</div>
+
+<script>
+(function(){
+'use strict';
+const $=s=>document.querySelector(s), $$=s=>[...document.querySelectorAll(s)];
+const stage=$('#stage'), cv=$('#board'), ctx=cv.getContext('2d');
+const BW=1920, BH=980, SCREEN_IN=86;
+const HAND='Kalam, "Segoe Print", cursive';
+const ROOM_NAMES={5:'Small room',8:'Classroom',12:'Hall'};
+const RED=getComputedStyle(document.documentElement).getPropertyValue('--red').trim();
+let capRatio=0.68;   // measured from the real font once it loads
+
+/* ---------- stage fit ---------- */
+let S=1;
+function fit(){S=Math.min(innerWidth/1920,innerHeight/1080);stage.style.transform='scale('+S+')';
+  stage.style.left=((innerWidth-1920*S)/2)+'px';stage.style.top=((innerHeight-1080*S)/2)+'px';}
+fit();addEventListener('resize',fit);
+function toStage(e){const r=stage.getBoundingClientRect();return {x:(e.clientX-r.left)/S,y:(e.clientY-r.top)/S};}
+
+/* ---------- state ---------- */
+let tool='pen', penColor='#1d2a5c', penW=5, panY=0;
+let roomM=null; try{const v=+localStorage.getItem('brc-room');if(ROOM_NAMES[v])roomM=v;}catch(e){}
+let objs=[], nextId=1, undoStack=[], redoStack=[], marking=false;
+const log=[]; const ev=(n,p)=>log.push(n+(p?' '+JSON.stringify(p):''));
+const mmPerPx=()=>SCREEN_IN*25.4*16/Math.hypot(16,9)/1920;
+const neededPx=()=>roomM*1000/200/mmPerPx();
+
+/* ---------- geometry ---------- */
+function bbox(o){
+  if(o.type==='text'){ctx.font=o.size+'px '+HAND;return {x:o.x,y:o.y,w:ctx.measureText(o.text).width,h:o.size*1.3};}
+  let x0=1e9,y0=1e9,x1=-1e9,y1=-1e9;
+  o.strokes.forEach(s=>s.forEach(p=>{if(p.x<x0)x0=p.x;if(p.y<y0)y0=p.y;if(p.x>x1)x1=p.x;if(p.y>y1)y1=p.y;}));
+  const r=o.w/2;return {x:x0-r,y:y0-r,w:x1-x0+2*r,h:y1-y0+2*r};
+}
+const letterPx=o=>o.type==='text'?o.size*capRatio:bbox(o).h;
+function tooSmall(o){const b=bbox(o);if(b.w<14&&b.h<14)return false;return letterPx(o)<neededPx();}
+const smallOnes=()=>roomM?objs.filter(tooSmall):[];
+
+/* ---------- sample lesson: what a real marker board looks like mid-lesson ---------- */
+function sample(){
+  objs=[];nextId=1;panY=0;
+  const T=(text,x,y,size,color)=>objs.push({id:nextId++,type:'text',text,x,y,size,color:color||'#1d2129'});
+  T('Fractions',120,96,118,'#1d2a5c');
+  T('1/2 = 2/4 = 4/8',124,262,80);
+  T('Equal parts of a whole',124,396,54,'#1f5c38');
+  T('Numerator = top number, denominator = bottom',124,500,38);
+  T('Homework: workbook p.42, questions 1-6',124,580,32,'#9b2a1c');
+  T('Exit ticket: shade 3/4 of the circle',1040,268,44,'#1d2a5c');
+  T("Don't forget rulers tomorrow",1040,362,30,'#5f6672');
+}
+
+/* ---------- drawing ---------- */
+function drawObj(o,c){c=c||ctx;
+  if(o.type==='text'){c.font=o.size+'px '+HAND;c.fillStyle=o.color;c.textBaseline='top';c.fillText(o.text,o.x,o.y);return;}
+  c.strokeStyle=o.color;c.lineWidth=o.w;c.lineCap='round';c.lineJoin='round';
+  o.strokes.forEach(s=>{c.beginPath();c.moveTo(s[0].x,s[0].y);if(s.length===1)c.lineTo(s[0].x+.1,s[0].y);s.forEach(p=>c.lineTo(p.x,p.y));c.stroke();});
+}
+// the spell-check squiggle: people already know it means "something is wrong here"
+function squiggle(x,y,w,alpha){
+  const amp=4.5, len=18; ctx.save();ctx.globalAlpha=alpha;ctx.strokeStyle=RED;ctx.lineWidth=3.5;ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.beginPath();ctx.moveTo(x,y);
+  for(let i=0;i<=w;i+=2)ctx.lineTo(x+i,y+Math.sin(i/len*Math.PI*2)*amp);
+  ctx.stroke();ctx.restore();
+}
+function underlineY(o){const b=bbox(o);return o.type==='text'?o.y+o.size*1.08:b.y+b.h+10;}
+let anim=null, cur=null, markAlpha=1;
+function render(){
+  ctx.clearRect(0,0,BW,BH);ctx.save();ctx.translate(0,-panY);
+  objs.forEach(o=>{const a=anim&&anim[o.id];
+    if(a){const b=bbox(o);ctx.save();ctx.translate(b.x,b.y+a.dy);ctx.scale(a.k,a.k);ctx.translate(-b.x,-b.y);drawObj(o);ctx.restore();}
+    else drawObj(o);});
+  if(marking&&!anim)smallOnes().forEach(o=>{const b=bbox(o);squiggle(b.x+2,underlineY(o),b.w-4,markAlpha);});
+  if(cur)drawObj({type:'ink',strokes:[cur],w:penW,color:penColor});
+  ctx.restore();
+}
+function fadeInMarks(){
+  const t0=performance.now(), dur=matchMedia('(prefers-reduced-motion: reduce)').matches?0:180;
+  (function step(now){markAlpha=dur?Math.min(1,(now-t0)/dur):1;render();if(markAlpha<1)requestAnimationFrame(step);})(t0);
+}
+
+/* ---------- input ---------- */
+let pid=null, drawing=false, panStart=null;
+cv.addEventListener('pointerdown',e=>{
+  if(pid!==null)return;                       // ignore a second finger mid-gesture
+  closePops();pid=e.pointerId;cv.setPointerCapture(e.pointerId);
+  const p=toStage(e),w={x:p.x,y:p.y+panY};
+  if(tool==='pen'){cur=[w];drawing=true;}
+  else if(tool==='erase'){snapshot();eraseAt(w);drawing=true;}
+  else panStart={y:p.y,pan:panY};
+});
+cv.addEventListener('pointermove',e=>{
+  if(e.pointerId!==pid)return;const p=toStage(e),w={x:p.x,y:p.y+panY};
+  if(tool==='pen'&&drawing){cur.push(w);render();}
+  else if(tool==='erase'&&drawing)eraseAt(w);
+  else if(panStart){panY=clampPan(panStart.pan-(p.y-panStart.y));render();}
+});
+function endPointer(e){
+  if(e.pointerId!==pid)return;pid=null;
+  if(tool==='pen'&&drawing&&cur){snapshot();addStroke(cur);cur=null;}
+  drawing=false;panStart=null;changed();
+}
+cv.addEventListener('pointerup',endPointer);cv.addEventListener('pointercancel',endPointer);
+cv.addEventListener('wheel',e=>{panY=clampPan(panY+e.deltaY);render();},{passive:true});
+const contentBottom=()=>objs.reduce((m,o)=>{const b=bbox(o);return Math.max(m,b.y+b.h);},0);
+const clampPan=v=>Math.max(0,Math.min(v,Math.max(0,contentBottom()+80-BH)));
+
+function addStroke(s){
+  const o={type:'ink',strokes:[s],w:penW,color:penColor},b=bbox(o),gap=Math.max(24,b.h*0.7);
+  const near=objs.filter(x=>x.type==='ink'&&x.color===penColor).filter(x=>{const c=bbox(x);
+    return b.x<c.x+c.w+gap&&b.x+b.w>c.x-gap&&b.y<c.y+c.h+gap*0.4&&b.y+b.h>c.y-gap*0.4;});
+  if(!near.length){o.id=nextId++;objs.push(o);return;}
+  const t=near[0];t.strokes.push(s);near.slice(1).forEach(x=>{t.strokes.push(...x.strokes);objs=objs.filter(y=>y!==x);});
+}
+function eraseAt(w){
+  let hit=false;
+  objs.forEach(o=>{
+    if(o.type==='text'){const b=bbox(o);if(w.x>b.x&&w.x<b.x+b.w&&w.y>b.y&&w.y<b.y+b.h){o.dead=true;hit=true;}return;}
+    const n=o.strokes.length;o.strokes=o.strokes.filter(s=>!s.some(p=>Math.hypot(p.x-w.x,p.y-w.y)<30));
+    if(o.strokes.length!==n)hit=true;if(!o.strokes.length)o.dead=true;});
+  if(hit){objs=objs.filter(o=>!o.dead);render();}
+}
+
+/* ---------- undo ---------- */
+function snapshot(){undoStack.push(JSON.stringify(objs));if(undoStack.length>60)undoStack.shift();redoStack=[];syncUndo();}
+function syncUndo(){$('#undo').disabled=!undoStack.length;$('#redo').disabled=!redoStack.length;}
+function undo(){if(!undoStack.length)return;redoStack.push(JSON.stringify(objs));objs=JSON.parse(undoStack.pop());ev('undo');changed();}
+$('#undo').onclick=undo;
+$('#redo').onclick=()=>{if(!redoStack.length)return;undoStack.push(JSON.stringify(objs));objs=JSON.parse(redoStack.pop());changed();};
+$('#clear').onclick=()=>{if(!objs.length)return;snapshot();objs=[];panY=0;hideSheet();changed();};
+
+/* ---------- Make bigger: enlarge, wrap long lines, push things down so nothing overlaps ---------- */
+// strong ease-in-out for things moving on screen: cubic-bezier(0.77, 0, 0.175, 1)
+function bezier(x1,y1,x2,y2){
+  const A=(a,b)=>1-3*b+3*a, B=(a,b)=>3*b-6*a, C=a=>3*a;
+  const calc=(t,a,b)=>((A(a,b)*t+B(a,b))*t+C(a))*t, slope=(t,a,b)=>3*A(a,b)*t*t+2*B(a,b)*t+C(a);
+  return x=>{let t=x;for(let i=0;i<8;i++){const s=slope(t,x1,x2);if(!s)break;t-=(calc(t,x1,x2)-x)/s;}return calc(Math.max(0,Math.min(1,t)),y1,y2);};
+}
+const easeInOut=bezier(0.77,0,0.175,1);
+function wrapIfNeeded(o,need){
+  if(o.type!=='text')return [o];
+  const k=need/letterPx(o),avail=BW-40-o.x;ctx.font=(o.size*k)+'px '+HAND;
+  if(ctx.measureText(o.text).width<=avail)return [o];
+  const lines=[];let line='';
+  o.text.split(' ').forEach(w=>{const t=line?line+' '+w:w;if(ctx.measureText(t).width>avail&&line){lines.push(line);line=w;}else line=t;});
+  if(line)lines.push(line);if(lines.length<2)return [o];
+  const made=lines.map((t,i)=>({id:nextId++,type:'text',text:t,x:o.x,y:o.y+i*o.size*1.3,size:o.size,color:o.color}));
+  objs.splice(objs.indexOf(o),1,...made);return made;
+}
+function makeBigger(){
+  let targets=smallOnes();if(!targets.length)return;
+  snapshot();const count=targets.length,need=neededPx()*1.06,plan={};
+  targets=targets.flatMap(o=>wrapIfNeeded(o,need));
+  targets.forEach(o=>{const b=bbox(o);plan[o.id]={k:Math.max(1,Math.min(need/letterPx(o),(BW-40-b.x)/b.w)),dy:0};});
+  const geo=objs.map(o=>{const b=bbox(o),p=plan[o.id]||{k:1};return {o,x:b.x,y:b.y,w:b.w*p.k,h:b.h*p.k};}).sort((a,b)=>a.y-b.y);
+  for(let i=0;i<geo.length;i++){let moved=true,guard=0;
+    while(moved&&guard++<50){moved=false;for(let j=0;j<i;j++){const a=geo[j],c=geo[i];
+      if(c.x<a.x+a.w&&c.x+c.w>a.x&&c.y<a.y+a.h+10&&c.y+c.h>a.y){c.y=a.y+a.h+10;moved=true;}}}}
+  geo.forEach(g=>{const b=bbox(g.o),p=plan[g.o.id]||(plan[g.o.id]={k:1,dy:0});p.dy=g.y-b.y;});
+  ev('make_bigger',{items:count});marking=false;hideSheet(true);
+  const reduce=matchMedia('(prefers-reduced-motion: reduce)').matches,dur=reduce?0:360,t0=performance.now();
+  (function step(now){const t=dur?Math.min(1,(now-t0)/dur):1,e=easeInOut(t),m={};
+    Object.keys(plan).forEach(id=>{const p=plan[id];m[id]={k:1+(p.k-1)*e,dy:p.dy*e};});
+    anim=m;render();
+    if(t<1){requestAnimationFrame(step);return;}
+    anim=null;
+    objs.forEach(o=>{const p=plan[o.id];if(!p)return;const b=bbox(o);
+      if(o.type==='text'){o.size*=p.k;o.y+=p.dy;}
+      else{o.strokes.forEach(s=>s.forEach(q=>{q.x=b.x+(q.x-b.x)*p.k;q.y=b.y+(q.y-b.y)*p.k+p.dy;}));o.w*=p.k;}});
+    syncUndo();render();
+    const below=contentBottom()>BH+panY;
+    sheet((below?'Made '+count+' lines bigger. Scroll down for the rest.':'Made '+count+' line'+(count>1?'s':'')+' bigger.'),false,
+      [['Undo',()=>{hideSheet();undo();check(true);}]],6000);
+  })(t0);
+}
+
+/* ---------- the answer panel ---------- */
+const SQUIG='<svg viewBox="0 0 34 14" aria-hidden="true"><path d="M2 7c3-5 5-5 8 0s5 5 8 0 5-5 8 0 5 5 6 2" fill="none" stroke="'+RED+'" stroke-width="2.5" stroke-linecap="round"/></svg>';
+let sheetT=null, sheetState=null;
+function sheet(msg,warn,actions,autoHide,state){
+  sheetState=state||(warn?'warn':'info');clearTimeout(sheetT);
+  $('#sMsg').innerHTML=(warn?SQUIG:'')+'<span></span>';$('#sMsg span').textContent=msg;
+  const rb=$('#sRoom');rb.style.display=roomM?'':'none';
+  if(roomM)rb.innerHTML='Room: <b>'+ROOM_NAMES[roomM]+'</b> · change';
+  const acts=$('#sActs');acts.innerHTML='';
+  (actions||[]).forEach(([label,fn,solid])=>{const b=document.createElement('button');b.className='btn'+(solid?' solid':'');b.textContent=label;b.onclick=fn;acts.appendChild(b);});
+  const el=$('#sheet');
+  if(el.hasAttribute('data-show')&&!warn){el.removeAttribute('data-show');void el.offsetWidth;}
+  el.setAttribute('data-show','');
+  if(autoHide)sheetT=setTimeout(()=>hideSheet(),autoHide);
+}
+function hideSheet(keepMarks){clearTimeout(sheetT);sheetState=null;if(!keepMarks)marking=false;$('#sheet').removeAttribute('data-show');render();}
+$('#sRoom').onclick=()=>askRoom();
+
+/* ---------- Check size ---------- */
+function check(quiet){
+  if(!objs.length){sheet('Write something first, then check.',false,[],3200,'empty');$('#sRoom').style.display='none';return;}
+  if(!roomM){askRoom();return;}
+  const n=smallOnes().length;
+  if(!quiet)ev('check',{room:roomM,small:n});
+  if(!n){marking=false;render();sheet("Everything's readable from the back row.",false,[],3600,'ok');return;}
+  const wasMarking=marking;marking=true;if(!wasMarking)fadeInMarks();else render();
+  sheet(n+' line'+(n>1?'s are':' is')+' too small to read from the back row.',true,
+    [['Not now',()=>{ev('not_now');hideSheet();}],['Make bigger',makeBigger,true]]);
+}
+$('#check').onclick=()=>{closePops();check(false);};
+// keep the panel honest while the teacher keeps writing or erasing
+function changed(){syncUndo();
+  if(sheetState==='warn'){if(smallOnes().length)check(true);else{marking=false;sheet("Everything's readable from the back row.",false,[],3600,'ok');}}
+  render();}
+
+/* ---------- room question ---------- */
+function askRoom(){$$('.room').forEach(r=>r.toggleAttribute('data-on',+r.dataset.m===roomM));$('#roomQ').setAttribute('data-open','');}
+$$('.room').forEach(r=>r.onclick=()=>{roomM=+r.dataset.m;try{localStorage.setItem('brc-room',roomM);}catch(e){}
+  ev('room_set',{m:roomM});$('#roomQ').removeAttribute('data-open');check(true);});
+$('#roomQ').onclick=e=>{if(e.target.id==='roomQ')$('#roomQ').removeAttribute('data-open');};
+
+/* ---------- toolbar ---------- */
+$$('[data-tool]').forEach(b=>b.onclick=()=>{
+  const was=tool;tool=b.dataset.tool;$$('[data-tool]').forEach(x=>x.toggleAttribute('data-on',x===b));
+  if(tool==='pen'&&was==='pen')togglePop('#penPop');else closePops();
+  cv.style.cursor=tool==='pan'?'grab':'crosshair';});
+['#1d2129','#1d2a5c','#9b2a1c','#1f5c38','#b86a00','#5b3a8c'].forEach(c=>{const b=document.createElement('button');b.className='sw';b.style.background=c;
+  b.setAttribute('aria-label','Pen colour');if(c===penColor)b.setAttribute('data-on','');
+  b.onclick=()=>{penColor=c;$$('.sw').forEach(x=>x.toggleAttribute('data-on',x===b));};$('#swatches').appendChild(b);});
+$('#thick').oninput=e=>{penW=+e.target.value;};
+function togglePop(s){const p=$(s),open=!p.hasAttribute('data-open');closePops();if(open)p.setAttribute('data-open','');}
+function closePops(){$$('.pop').forEach(p=>p.removeAttribute('data-open'));}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'){closePops();$('#roomQ').removeAttribute('data-open');}});
+
+sample();syncUndo();render();
+// redraw once the handwriting font arrives, and measure its real capital height for the size rule
+(document.fonts&&document.fonts.load?document.fonts.load('80px Kalam'):Promise.resolve()).then(()=>{
+  ctx.font='100px '+HAND;const m=ctx.measureText('H');if(m.actualBoundingBoxAscent)capRatio=m.actualBoundingBoxAscent/100;render();
+}).catch(()=>{});
+
+// test hook for automated checks (no effect on the UI)
+window.__brc={get objs(){return objs;},small:()=>smallOnes().length,cap:()=>capRatio,resetRoom:()=>{roomM=null;try{localStorage.removeItem('brc-room');}catch(e){}},addStroke:s=>{snapshot();addStroke(s);changed();},log};
+})();
+</script>
+</body>
+</html>
